@@ -2326,7 +2326,6 @@ span.ic > svg.ic {
     font-weight: 500;
     color: #1a1a1a;
 }
-.dm-qtext::before { content: "❓ "; }
 .dm-caret {
     background: none;
     border: none;
@@ -2342,11 +2341,23 @@ span.ic > svg.ic {
 .dm-node.collapsed > .dm-children { display: none; }
 .dm-caret-spacer { display: inline-block; width: 18px; }
 
+/* Boutons masqués par défaut, visibles seulement sur le nœud sélectionné */
 .dm-actions {
-    display: flex;
+    display: none;
     gap: 6px;
     flex-wrap: wrap;
     margin-left: auto;
+}
+.dm-node.selected > .dm-q > .dm-actions,
+.dm-node.selected > .dm-a-row > .dm-actions {
+    display: flex;
+}
+.dm-node.selected > .dm-q,
+.dm-node.selected > .dm-a-row {
+    box-shadow: inset 0 0 0 2px #000;
+}
+.dm-node.selected > .dm-a-row {
+    box-shadow: inset 0 0 0 2px #4caf50;
 }
 .dm-btn {
     background: #000;

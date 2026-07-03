@@ -3866,9 +3866,10 @@ class SkillsTracker {
     }
 
     openDemystifyModal() {
+        this.selectedDemystifyId = null;
         document.getElementById('demystifyTitle').textContent = 'Demystify';
         document.getElementById('demystifyOwner').textContent = this.demystifyEditable
-            ? 'Votre arbre — Décomposer / Répondre sur chaque question'
+            ? 'Votre arbre — cliquez un élément pour agir dessus'
             : 'Lecture seule';
         const actions = document.getElementById('demystifyActions');
         actions.innerHTML = '';
@@ -3884,6 +3885,7 @@ class SkillsTracker {
     closeDemystifyModal() {
         this.demystifyModal.style.display = 'none';
         this.currentDemystify = null;
+        this.selectedDemystifyId = null;
         document.getElementById('demystifyTree').innerHTML = '';
     }
 
@@ -3918,7 +3920,7 @@ class SkillsTracker {
         }
 
         const caret = hasChildren
-            ? `<button class="dm-caret" title="Replier/déplier" onclick="this.closest('.dm-node').classList.toggle('collapsed')">▾</button>`
+            ? `<button class="dm-caret" title="Replier/déplier" onclick="event.stopPropagation(); this.closest('.dm-node').classList.toggle('collapsed')">▾</button>`
             : `<span class="dm-caret-spacer"></span>`;
         const childrenHtml = hasChildren
             ? `<div class="dm-children">${children.map(c => this.demystifyNodeHtml(c, editable, false)).join('')}</div>`
@@ -3926,14 +3928,25 @@ class SkillsTracker {
 
         const rowClass = isAnswer ? 'dm-a-row' : 'dm-q';
         const textClass = isAnswer ? 'dm-atext' : 'dm-qtext';
-        return `<div class="dm-node ${isRoot ? 'dm-root' : ''} ${isAnswer ? 'dm-answer-node' : ''}" id="dm-${node.id}">
-            <div class="${rowClass}">
+        const selected = this.selectedDemystifyId === node.id ? 'selected' : '';
+        const rowClick = editable ? `onclick="event.stopPropagation(); skillsTracker.selectDemystifyNode('${node.id}')"` : '';
+        return `<div class="dm-node ${isRoot ? 'dm-root' : ''} ${isAnswer ? 'dm-answer-node' : ''} ${selected}" id="dm-${node.id}">
+            <div class="${rowClass}" ${rowClick}>
                 ${caret}
                 <span class="${textClass}">${this.escapeHtml(node.text).replace(/\n/g, '<br>')}</span>
                 ${controls}
             </div>
             ${childrenHtml}
         </div>`;
+    }
+
+    selectDemystifyNode(nodeId) {
+        this.selectedDemystifyId = (this.selectedDemystifyId === nodeId) ? null : nodeId;
+        document.querySelectorAll('#demystifyTree .dm-node.selected').forEach(el => el.classList.remove('selected'));
+        if (this.selectedDemystifyId) {
+            const el = document.getElementById('dm-' + this.selectedDemystifyId);
+            if (el) el.classList.add('selected');
+        }
     }
 
     findDemystifyNode(node, id) {
