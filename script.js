@@ -3807,8 +3807,29 @@ class SkillsTracker {
         this.createDemystify(q);
     }
 
+    // Convertit un nœud (ancien format {question,answer,children} ou nouveau {type,text,children})
+    // vers le format typé : { id, type:'question'|'answer', text, children:[] }
+    normalizeNode(node) {
+        if (!node) return { id: this.genBlockId(), type: 'question', text: '', children: [] };
+        if (node.type === 'question' || node.type === 'answer') {
+            return {
+                id: node.id || this.genBlockId(),
+                type: node.type,
+                text: node.text || '',
+                children: (node.children || []).map(c => this.normalizeNode(c))
+            };
+        }
+        // Ancien format : question + réponse unique + sous-questions
+        const q = { id: node.id || this.genBlockId(), type: 'question', text: node.question || '', children: [] };
+        if (node.answer) {
+            q.children.push({ id: this.genBlockId(), type: 'answer', text: node.answer, children: [] });
+        }
+        (node.children || []).forEach(c => q.children.push(this.normalizeNode(c)));
+        return q;
+    }
+
     async createDemystify(question) {
-        const tree = { id: this.genBlockId(), question, answer: null, children: [] };
+        const tree = { id: this.genBlockId(), type: 'question', text: question, children: [] };
         try {
             const { data, error } = await supabaseClient
                 .from('demystify')
@@ -3834,6 +3855,7 @@ class SkillsTracker {
                 .eq('id', id)
                 .single();
             if (error) throw error;
+            data.tree = this.normalizeNode(data.tree);
             this.currentDemystify = data;
             this.demystifyEditable = this.user && data.owner_id === this.user.id;
             this.openDemystifyModal();
@@ -3873,31 +3895,43 @@ class SkillsTracker {
 
     demystifyNodeHtml(node, editable, isRoot) {
         if (!node) return '';
+        const isAnswer = node.type === 'answer';
         const children = node.children || [];
         const hasChildren = children.length > 0;
-        const answer = node.answer
-            ? `<div class="dm-answer">💬 ${this.escapeHtml(node.answer).replace(/\n/g, '<br>')}</div>`
-            : '';
-        const controls = editable ? `
-            <div class="dm-actions">
-                <button class="dm-btn" onclick="event.stopPropagation(); skillsTracker.addSubQuestion('${node.id}')">＋ Décomposer</button>
-                <button class="dm-btn" onclick="event.stopPropagation(); skillsTracker.setNodeAnswer('${node.id}')">${node.answer ? 'Modifier la réponse' : 'Répondre'}</button>
-                <button class="dm-btn ghost" title="Modifier la question" onclick="event.stopPropagation(); skillsTracker.editNodeQuestion('${node.id}')">✎</button>
-                ${isRoot ? '' : `<button class="dm-btn ghost danger" title="Supprimer" onclick="event.stopPropagation(); skillsTracker.removeNode('${node.id}')">🗑</button>`}
-            </div>` : '';
+
+        let controls = '';
+        if (editable) {
+            if (isAnswer) {
+                controls = `<div class="dm-actions">
+                    <button class="dm-btn" onclick="event.stopPropagation(); skillsTracker.addSubQuestion('${node.id}')">＋ Poser une question</button>
+                    <button class="dm-btn ghost" title="Modifier" onclick="event.stopPropagation(); skillsTracker.editNodeText('${node.id}')">✎</button>
+                    <button class="dm-btn ghost danger" title="Supprimer" onclick="event.stopPropagation(); skillsTracker.removeNode('${node.id}')">🗑</button>
+                </div>`;
+            } else {
+                controls = `<div class="dm-actions">
+                    <button class="dm-btn" onclick="event.stopPropagation(); skillsTracker.addSubQuestion('${node.id}')">＋ Décomposer</button>
+                    <button class="dm-btn" onclick="event.stopPropagation(); skillsTracker.addAnswer('${node.id}')">＋ Répondre</button>
+                    <button class="dm-btn ghost" title="Modifier" onclick="event.stopPropagation(); skillsTracker.editNodeText('${node.id}')">✎</button>
+                    ${isRoot ? '' : `<button class="dm-btn ghost danger" title="Supprimer" onclick="event.stopPropagation(); skillsTracker.removeNode('${node.id}')">🗑</button>`}
+                </div>`;
+            }
+        }
+
         const caret = hasChildren
             ? `<button class="dm-caret" title="Replier/déplier" onclick="this.closest('.dm-node').classList.toggle('collapsed')">▾</button>`
             : `<span class="dm-caret-spacer"></span>`;
         const childrenHtml = hasChildren
             ? `<div class="dm-children">${children.map(c => this.demystifyNodeHtml(c, editable, false)).join('')}</div>`
             : '';
-        return `<div class="dm-node ${isRoot ? 'dm-root' : ''}" id="dm-${node.id}">
-            <div class="dm-q">
+
+        const rowClass = isAnswer ? 'dm-a-row' : 'dm-q';
+        const textClass = isAnswer ? 'dm-atext' : 'dm-qtext';
+        return `<div class="dm-node ${isRoot ? 'dm-root' : ''} ${isAnswer ? 'dm-answer-node' : ''}" id="dm-${node.id}">
+            <div class="${rowClass}">
                 ${caret}
-                <span class="dm-qtext">${this.escapeHtml(node.question)}</span>
+                <span class="${textClass}">${this.escapeHtml(node.text).replace(/\n/g, '<br>')}</span>
                 ${controls}
             </div>
-            ${answer}
             ${childrenHtml}
         </div>`;
     }
@@ -3926,34 +3960,37 @@ class SkillsTracker {
         if (!this.demystifyEditable || !this.currentDemystify) return;
         const node = this.findDemystifyNode(this.currentDemystify.tree, nodeId);
         if (!node) return;
-        const q = (window.prompt('Nouvelle sous-question :') || '').trim();
+        const label = node.type === 'answer' ? 'Question sur cette réponse :' : 'Nouvelle sous-question :';
+        const q = (window.prompt(label) || '').trim();
         if (!q) return;
         node.children = node.children || [];
-        node.children.push({ id: this.genBlockId(), question: q, answer: null, children: [] });
+        node.children.push({ id: this.genBlockId(), type: 'question', text: q, children: [] });
         this.renderDemystifyTree();
         this.saveDemystifyTree();
     }
 
-    setNodeAnswer(nodeId) {
+    addAnswer(nodeId) {
         if (!this.demystifyEditable || !this.currentDemystify) return;
         const node = this.findDemystifyNode(this.currentDemystify.tree, nodeId);
         if (!node) return;
-        const a = window.prompt('Réponse à cette question :', node.answer || '');
-        if (a === null) return; // annulé
-        node.answer = a.trim() ? a.trim() : null;
+        const a = (window.prompt('Nouvelle réponse :') || '').trim();
+        if (!a) return;
+        node.children = node.children || [];
+        node.children.push({ id: this.genBlockId(), type: 'answer', text: a, children: [] });
         this.renderDemystifyTree();
         this.saveDemystifyTree();
     }
 
-    editNodeQuestion(nodeId) {
+    editNodeText(nodeId) {
         if (!this.demystifyEditable || !this.currentDemystify) return;
         const node = this.findDemystifyNode(this.currentDemystify.tree, nodeId);
         if (!node) return;
-        const q = window.prompt('Modifier la question :', node.question);
+        const label = node.type === 'answer' ? 'Modifier la réponse :' : 'Modifier la question :';
+        const q = window.prompt(label, node.text);
         if (q === null) return;
         const t = q.trim();
         if (!t) return;
-        node.question = t;
+        node.text = t;
         if (node === this.currentDemystify.tree) this.currentDemystify.title = t;
         this.renderDemystifyTree();
         this.saveDemystifyTree();
@@ -3961,7 +3998,11 @@ class SkillsTracker {
 
     removeNode(nodeId) {
         if (!this.demystifyEditable || !this.currentDemystify) return;
-        if (!confirm('Supprimer cette question et tout ce qu\'elle contient ?')) return;
+        const node = this.findDemystifyNode(this.currentDemystify.tree, nodeId);
+        const label = node && node.type === 'answer'
+            ? 'Supprimer cette réponse et tout ce qu\'elle contient ?'
+            : 'Supprimer cette question et tout ce qu\'elle contient ?';
+        if (!confirm(label)) return;
         const parent = this.findDemystifyParent(this.currentDemystify.tree, nodeId);
         if (!parent) return; // racine
         parent.children = (parent.children || []).filter(c => c.id !== nodeId);
@@ -3975,7 +4016,7 @@ class SkillsTracker {
         try {
             const { error } = await supabaseClient
                 .from('demystify')
-                .update({ tree: d.tree, title: d.tree.question, updated_at: new Date().toISOString() })
+                .update({ tree: d.tree, title: d.tree.text, updated_at: new Date().toISOString() })
                 .eq('id', d.id);
             if (error) throw error;
         } catch (e) {

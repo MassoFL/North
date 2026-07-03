@@ -2337,9 +2337,9 @@ span.ic > svg.ic {
     padding: 0;
     transition: transform 0.15s;
 }
-.dm-node.collapsed > .dm-q .dm-caret { transform: rotate(-90deg); }
-.dm-node.collapsed > .dm-children,
-.dm-node.collapsed > .dm-answer { display: none; }
+.dm-node.collapsed > .dm-q .dm-caret,
+.dm-node.collapsed > .dm-a-row .dm-caret { transform: rotate(-90deg); }
+.dm-node.collapsed > .dm-children { display: none; }
 .dm-caret-spacer { display: inline-block; width: 18px; }
 
 .dm-actions {
@@ -2368,16 +2368,25 @@ span.ic > svg.ic {
 .dm-btn.ghost.danger { color: #c0392b; border-color: #e6b0aa; }
 .dm-btn.ghost.danger:hover { background: #fdecec; }
 
-.dm-answer {
-    margin: 2px 0 6px 34px;
-    padding: 8px 12px;
+/* Nœud réponse : ligne verte, peut avoir ses propres sous-questions */
+.dm-a-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border-radius: 8px;
     background: #f1f7f1;
     border-left: 3px solid #4caf50;
-    border-radius: 6px;
-    font-size: 14px;
-    line-height: 1.5;
-    color: #1a1a1a;
 }
+.dm-a-row:hover { background: #e8f2e8; }
+.dm-atext {
+    font-size: 0.98rem;
+    font-weight: 500;
+    color: #1a1a1a;
+    line-height: 1.5;
+}
+.dm-atext::before { content: "💬 "; }
 
 .dm-children {
     margin-left: 20px;
