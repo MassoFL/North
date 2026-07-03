@@ -416,6 +416,9 @@
             <button class="nav-tab" id="hyppoproofTab" onclick="skillsTracker.switchMainSpace('hyppoproof')">
                 Hyppoproof
             </button>
+            <button class="nav-tab" id="demystifyTab" onclick="skillsTracker.switchMainSpace('demystify')">
+                Demystify
+            </button>
         </div>
 
         <!-- Personal Space -->
@@ -467,6 +470,37 @@
 
             <div class="hypotheses-container" id="hypothesesContainer">
                 <!-- Hypotheses will be populated here -->
+            </div>
+        </div>
+
+        <!-- Demystify Space -->
+        <div id="demystifySpace" class="main-space" style="display: none;">
+            <div class="hyppoproof-header">
+                <div class="hyppoproof-intro">
+                    <h2>Demystify</h2>
+                    <p>Partez d'une grande question, découpez-la en sous-questions.</p>
+                </div>
+                <button id="addDemystifyBtn" class="add-goal-btn">+ Nouvelle question</button>
+            </div>
+
+            <div class="demystify-list" id="demystifyContainer">
+                <!-- Demystify trees will be populated here -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Demystify Tree Modal -->
+    <div id="demystifyModal" class="modal thought-modal" style="display: none;">
+        <div class="thought-container">
+            <div class="thought-header">
+                <div class="thought-title-wrap">
+                    <h2 id="demystifyTitle">Demystify</h2>
+                    <p id="demystifyOwner" class="thought-sub"></p>
+                </div>
+                <div class="thought-actions" id="demystifyActions"></div>
+            </div>
+            <div class="thought-body">
+                <div id="demystifyTree" class="demystify-tree"></div>
             </div>
         </div>
     </div>

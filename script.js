@@ -42,6 +42,10 @@ class SkillsTracker {
         this.currentWhiteboardSkillId = null;
         this.sharedMaps = [];
         this.hypotheses = [];
+        // Demystify (arbre de questions)
+        this.demystifyItems = [];
+        this.currentDemystify = null;
+        this.demystifyEditable = false;
         this.currentMapId = null;
         this.currentMapMode = 'view'; // 'view' or 'edit'
         this.viewExcalidrawAPI = null;
@@ -162,7 +166,15 @@ class SkillsTracker {
         this.hypothesesContainer = document.getElementById('hypothesesContainer');
         this.addHypothesisModal = document.getElementById('addHypothesisModal');
         this.hypothesisInput = document.getElementById('hypothesisInput');
-        
+
+        // Demystify
+        this.demystifyTab = document.getElementById('demystifyTab');
+        this.demystifySpace = document.getElementById('demystifySpace');
+        this.demystifyContainer = document.getElementById('demystifyContainer');
+        this.demystifyModal = document.getElementById('demystifyModal');
+        const addDemystifyBtn = document.getElementById('addDemystifyBtn');
+        if (addDemystifyBtn) addDemystifyBtn.addEventListener('click', () => this.openNewDemystify());
+
         this.saveMapMetaBtn.addEventListener('click', () => this.saveMapMetadata());
         
         // Add goal modal
@@ -1911,11 +1923,13 @@ class SkillsTracker {
         this.personalSpaceTab.classList.remove('active');
         this.publicSpaceTab.classList.remove('active');
         if (this.hyppoproofTab) this.hyppoproofTab.classList.remove('active');
+        if (this.demystifyTab) this.demystifyTab.classList.remove('active');
 
         // Hide all spaces
         this.personalSpace.style.display = 'none';
         this.publicSpace.style.display = 'none';
         if (this.hyppoproofSpace) this.hyppoproofSpace.style.display = 'none';
+        if (this.demystifySpace) this.demystifySpace.style.display = 'none';
 
         if (space === 'personal') {
             this.personalSpaceTab.classList.add('active');
@@ -1930,6 +1944,10 @@ class SkillsTracker {
             this.hyppoproofSpace.style.display = 'block';
             // Load hypotheses when switching to hyppoproof space
             this.loadHypotheses();
+        } else if (space === 'demystify') {
+            this.demystifyTab.classList.add('active');
+            this.demystifySpace.style.display = 'block';
+            this.loadDemystify();
         }
     }
 
@@ -3730,6 +3748,251 @@ class SkillsTracker {
         } catch (error) {
             console.error('Error deleting proof:', error);
             alert('Erreur lors de la suppression: ' + error.message);
+        }
+    }
+
+    // ===== DEMYSTIFY (arbre de questions) =====
+
+    async loadDemystify() {
+        try {
+            const { data, error } = await supabaseClient
+                .from('demystify')
+                .select('*')
+                .order('created_at', { ascending: false });
+            if (error) throw error;
+            this.demystifyItems = data || [];
+            this.renderDemystifyList();
+        } catch (e) {
+            console.error('Error loading demystify:', e);
+            alert('Erreur lors du chargement des questions');
+        }
+    }
+
+    countNodes(node) {
+        if (!node) return 0;
+        let n = 1;
+        (node.children || []).forEach(c => { n += this.countNodes(c); });
+        return n;
+    }
+
+    renderDemystifyList() {
+        const c = this.demystifyContainer;
+        if (!c) return;
+        if (!this.demystifyItems.length) {
+            c.innerHTML = `<div class="empty-maps-message">
+                <h3>Aucune question pour le moment</h3>
+                <p>Posez une grande question à démystifier !</p>
+            </div>`;
+            return;
+        }
+        c.innerHTML = this.demystifyItems.map(item => {
+            const isOwner = this.user && item.owner_id === this.user.id;
+            const count = Math.max(0, this.countNodes(item.tree) - 1);
+            return `<div class="demystify-card" onclick="skillsTracker.openDemystify(${item.id})">
+                <div class="demystify-card-head">
+                    <h3 class="demystify-card-title">❓ ${this.escapeHtml(item.title)}</h3>
+                    ${isOwner ? `<button class="map-action-btn" onclick="event.stopPropagation(); skillsTracker.deleteDemystify(${item.id})" title="Supprimer">${icon('thoughts-card__delete')}</button>` : ''}
+                </div>
+                <div class="demystify-card-footer">
+                    <span>${isOwner ? 'Votre arbre' : 'Arbre'}</span>
+                    <span class="map-stat">${count} sous-question${count > 1 ? 's' : ''}</span>
+                </div>
+            </div>`;
+        }).join('');
+    }
+
+    openNewDemystify() {
+        const q = (window.prompt('Quelle grande question veux-tu démystifier ?') || '').trim();
+        if (!q) return;
+        this.createDemystify(q);
+    }
+
+    async createDemystify(question) {
+        const tree = { id: this.genBlockId(), question, answer: null, children: [] };
+        try {
+            const { data, error } = await supabaseClient
+                .from('demystify')
+                .insert([{ title: question, tree, owner_id: this.user.id }])
+                .select()
+                .single();
+            if (error) throw error;
+            this.currentDemystify = data;
+            this.demystifyEditable = true;
+            this.openDemystifyModal();
+            this.loadDemystify();
+        } catch (e) {
+            console.error('Error creating demystify:', e);
+            alert('Erreur lors de la création: ' + e.message);
+        }
+    }
+
+    async openDemystify(id) {
+        try {
+            const { data, error } = await supabaseClient
+                .from('demystify')
+                .select('*')
+                .eq('id', id)
+                .single();
+            if (error) throw error;
+            this.currentDemystify = data;
+            this.demystifyEditable = this.user && data.owner_id === this.user.id;
+            this.openDemystifyModal();
+        } catch (e) {
+            console.error('Error opening demystify:', e);
+            alert('Erreur lors du chargement de la question');
+        }
+    }
+
+    openDemystifyModal() {
+        document.getElementById('demystifyTitle').textContent = 'Demystify';
+        document.getElementById('demystifyOwner').textContent = this.demystifyEditable
+            ? 'Votre arbre — Décomposer / Répondre sur chaque question'
+            : 'Lecture seule';
+        const actions = document.getElementById('demystifyActions');
+        actions.innerHTML = '';
+        const closeBtn = document.createElement('button');
+        closeBtn.className = 'close-btn';
+        closeBtn.textContent = '×';
+        closeBtn.onclick = () => this.closeDemystifyModal();
+        actions.appendChild(closeBtn);
+        this.renderDemystifyTree();
+        this.demystifyModal.style.display = 'flex';
+    }
+
+    closeDemystifyModal() {
+        this.demystifyModal.style.display = 'none';
+        this.currentDemystify = null;
+        document.getElementById('demystifyTree').innerHTML = '';
+    }
+
+    renderDemystifyTree() {
+        const el = document.getElementById('demystifyTree');
+        if (!el || !this.currentDemystify) return;
+        el.innerHTML = this.demystifyNodeHtml(this.currentDemystify.tree, this.demystifyEditable, true);
+    }
+
+    demystifyNodeHtml(node, editable, isRoot) {
+        if (!node) return '';
+        const children = node.children || [];
+        const hasChildren = children.length > 0;
+        const answer = node.answer
+            ? `<div class="dm-answer">💬 ${this.escapeHtml(node.answer).replace(/\n/g, '<br>')}</div>`
+            : '';
+        const controls = editable ? `
+            <div class="dm-actions">
+                <button class="dm-btn" onclick="event.stopPropagation(); skillsTracker.addSubQuestion('${node.id}')">＋ Décomposer</button>
+                <button class="dm-btn" onclick="event.stopPropagation(); skillsTracker.setNodeAnswer('${node.id}')">${node.answer ? 'Modifier la réponse' : 'Répondre'}</button>
+                <button class="dm-btn ghost" title="Modifier la question" onclick="event.stopPropagation(); skillsTracker.editNodeQuestion('${node.id}')">✎</button>
+                ${isRoot ? '' : `<button class="dm-btn ghost danger" title="Supprimer" onclick="event.stopPropagation(); skillsTracker.removeNode('${node.id}')">🗑</button>`}
+            </div>` : '';
+        const caret = hasChildren
+            ? `<button class="dm-caret" title="Replier/déplier" onclick="this.closest('.dm-node').classList.toggle('collapsed')">▾</button>`
+            : `<span class="dm-caret-spacer"></span>`;
+        const childrenHtml = hasChildren
+            ? `<div class="dm-children">${children.map(c => this.demystifyNodeHtml(c, editable, false)).join('')}</div>`
+            : '';
+        return `<div class="dm-node ${isRoot ? 'dm-root' : ''}" id="dm-${node.id}">
+            <div class="dm-q">
+                ${caret}
+                <span class="dm-qtext">${this.escapeHtml(node.question)}</span>
+                ${controls}
+            </div>
+            ${answer}
+            ${childrenHtml}
+        </div>`;
+    }
+
+    findDemystifyNode(node, id) {
+        if (!node) return null;
+        if (node.id === id) return node;
+        for (const c of (node.children || [])) {
+            const r = this.findDemystifyNode(c, id);
+            if (r) return r;
+        }
+        return null;
+    }
+
+    findDemystifyParent(node, id, parent = null) {
+        if (!node) return null;
+        if (node.id === id) return parent;
+        for (const c of (node.children || [])) {
+            const r = this.findDemystifyParent(c, id, node);
+            if (r !== null) return r;
+        }
+        return null;
+    }
+
+    addSubQuestion(nodeId) {
+        if (!this.demystifyEditable || !this.currentDemystify) return;
+        const node = this.findDemystifyNode(this.currentDemystify.tree, nodeId);
+        if (!node) return;
+        const q = (window.prompt('Nouvelle sous-question :') || '').trim();
+        if (!q) return;
+        node.children = node.children || [];
+        node.children.push({ id: this.genBlockId(), question: q, answer: null, children: [] });
+        this.renderDemystifyTree();
+        this.saveDemystifyTree();
+    }
+
+    setNodeAnswer(nodeId) {
+        if (!this.demystifyEditable || !this.currentDemystify) return;
+        const node = this.findDemystifyNode(this.currentDemystify.tree, nodeId);
+        if (!node) return;
+        const a = window.prompt('Réponse à cette question :', node.answer || '');
+        if (a === null) return; // annulé
+        node.answer = a.trim() ? a.trim() : null;
+        this.renderDemystifyTree();
+        this.saveDemystifyTree();
+    }
+
+    editNodeQuestion(nodeId) {
+        if (!this.demystifyEditable || !this.currentDemystify) return;
+        const node = this.findDemystifyNode(this.currentDemystify.tree, nodeId);
+        if (!node) return;
+        const q = window.prompt('Modifier la question :', node.question);
+        if (q === null) return;
+        const t = q.trim();
+        if (!t) return;
+        node.question = t;
+        if (node === this.currentDemystify.tree) this.currentDemystify.title = t;
+        this.renderDemystifyTree();
+        this.saveDemystifyTree();
+    }
+
+    removeNode(nodeId) {
+        if (!this.demystifyEditable || !this.currentDemystify) return;
+        if (!confirm('Supprimer cette question et tout ce qu\'elle contient ?')) return;
+        const parent = this.findDemystifyParent(this.currentDemystify.tree, nodeId);
+        if (!parent) return; // racine
+        parent.children = (parent.children || []).filter(c => c.id !== nodeId);
+        this.renderDemystifyTree();
+        this.saveDemystifyTree();
+    }
+
+    async saveDemystifyTree() {
+        const d = this.currentDemystify;
+        if (!d) return;
+        try {
+            const { error } = await supabaseClient
+                .from('demystify')
+                .update({ tree: d.tree, title: d.tree.question, updated_at: new Date().toISOString() })
+                .eq('id', d.id);
+            if (error) throw error;
+        } catch (e) {
+            console.error('Error saving demystify:', e);
+            alert('Erreur lors de la sauvegarde: ' + e.message);
+        }
+    }
+
+    async deleteDemystify(id) {
+        if (!confirm('Supprimer cet arbre de questions ?')) return;
+        try {
+            const { error } = await supabaseClient.from('demystify').delete().eq('id', id);
+            if (error) throw error;
+            this.loadDemystify();
+        } catch (e) {
+            console.error('Error deleting demystify:', e);
+            alert('Erreur lors de la suppression: ' + e.message);
         }
     }
 
