@@ -419,6 +419,9 @@
             <button class="nav-tab" id="demystifyTab" onclick="skillsTracker.switchMainSpace('demystify')">
                 Demystify
             </button>
+            <button class="nav-tab" id="musicTab" onclick="skillsTracker.switchMainSpace('music')">
+                Music
+            </button>
         </div>
 
         <!-- Personal Space -->
@@ -485,6 +488,41 @@
 
             <div class="demystify-list" id="demystifyContainer">
                 <!-- Demystify trees will be populated here -->
+            </div>
+        </div>
+
+        <!-- Music Space -->
+        <div id="musicSpace" class="main-space" style="display: none;">
+            <div class="hyppoproof-header">
+                <div class="hyppoproof-intro">
+                    <h2>Music</h2>
+                    <p>Documentez la création de vos albums : chansons, audio et paroles.</p>
+                </div>
+                <button id="addAlbumBtn" class="add-goal-btn">+ Nouvel album</button>
+            </div>
+
+            <div class="demystify-list" id="musicAlbumsContainer">
+                <!-- Albums will be populated here -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Music Album Modal -->
+    <div id="musicAlbumModal" class="modal thought-modal" style="display: none;">
+        <div class="thought-container">
+            <div class="thought-header">
+                <div class="thought-title-wrap">
+                    <h2 id="musicAlbumTitle">Album</h2>
+                    <p id="musicAlbumSub" class="thought-sub"></p>
+                </div>
+                <div class="thought-actions">
+                    <button class="dm-btn ghost" onclick="skillsTracker.renameAlbum()">✎ Renommer</button>
+                    <button class="dm-btn" onclick="skillsTracker.addSong()">＋ Ajouter une chanson</button>
+                    <button class="close-btn" onclick="skillsTracker.closeAlbum()">×</button>
+                </div>
+            </div>
+            <div class="thought-body">
+                <div id="musicSongsList" class="music-songs"></div>
             </div>
         </div>
     </div>

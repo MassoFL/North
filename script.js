@@ -46,6 +46,10 @@ class SkillsTracker {
         this.demystifyItems = [];
         this.currentDemystify = null;
         this.demystifyEditable = false;
+        // Music (albums + chansons)
+        this.musicAlbums = [];
+        this.currentAlbum = null;
+        this.currentSongs = [];
         this.currentMapId = null;
         this.currentMapMode = 'view'; // 'view' or 'edit'
         this.viewExcalidrawAPI = null;
@@ -174,6 +178,14 @@ class SkillsTracker {
         this.demystifyModal = document.getElementById('demystifyModal');
         const addDemystifyBtn = document.getElementById('addDemystifyBtn');
         if (addDemystifyBtn) addDemystifyBtn.addEventListener('click', () => this.openNewDemystify());
+
+        // Music
+        this.musicTab = document.getElementById('musicTab');
+        this.musicSpace = document.getElementById('musicSpace');
+        this.musicAlbumsContainer = document.getElementById('musicAlbumsContainer');
+        this.musicAlbumModal = document.getElementById('musicAlbumModal');
+        const addAlbumBtn = document.getElementById('addAlbumBtn');
+        if (addAlbumBtn) addAlbumBtn.addEventListener('click', () => this.createAlbum());
 
         this.saveMapMetaBtn.addEventListener('click', () => this.saveMapMetadata());
         
@@ -1924,12 +1936,14 @@ class SkillsTracker {
         this.publicSpaceTab.classList.remove('active');
         if (this.hyppoproofTab) this.hyppoproofTab.classList.remove('active');
         if (this.demystifyTab) this.demystifyTab.classList.remove('active');
+        if (this.musicTab) this.musicTab.classList.remove('active');
 
         // Hide all spaces
         this.personalSpace.style.display = 'none';
         this.publicSpace.style.display = 'none';
         if (this.hyppoproofSpace) this.hyppoproofSpace.style.display = 'none';
         if (this.demystifySpace) this.demystifySpace.style.display = 'none';
+        if (this.musicSpace) this.musicSpace.style.display = 'none';
 
         if (space === 'personal') {
             this.personalSpaceTab.classList.add('active');
@@ -1948,6 +1962,10 @@ class SkillsTracker {
             this.demystifyTab.classList.add('active');
             this.demystifySpace.style.display = 'block';
             this.loadDemystify();
+        } else if (space === 'music') {
+            this.musicTab.classList.add('active');
+            this.musicSpace.style.display = 'block';
+            this.loadAlbums();
         }
     }
 
@@ -4048,6 +4066,408 @@ class SkillsTracker {
             console.error('Error deleting demystify:', e);
             alert('Erreur lors de la suppression: ' + e.message);
         }
+    }
+
+    // ===== MUSIC (albums → chansons : audio + paroles) =====
+
+    async loadAlbums() {
+        if (!this.user) return;
+        try {
+            const { data, error } = await supabaseClient
+                .from('music_albums')
+                .select('*, music_songs(id, audio_path, lyrics_name)')
+                .order('created_at', { ascending: false });
+            if (error) throw error;
+            this.musicAlbums = data || [];
+            this.renderAlbums();
+        } catch (e) {
+            console.error('Error loading albums:', e);
+            alert('Erreur lors du chargement des albums: ' + e.message);
+        }
+    }
+
+    renderAlbums() {
+        const c = this.musicAlbumsContainer;
+        if (!c) return;
+        if (!this.musicAlbums.length) {
+            c.innerHTML = `<div class="empty-maps-message">
+                <h3>Aucun album pour le moment</h3>
+                <p>Créez un album pour commencer à documenter vos chansons.</p>
+            </div>`;
+            return;
+        }
+        c.innerHTML = this.musicAlbums.map(album => {
+            const songs = album.music_songs || [];
+            const n = songs.length;
+            const withAudio = songs.filter(s => s.audio_path).length;
+            const withLyrics = songs.filter(s => s.lyrics_name).length;
+            return `<div class="demystify-card" onclick="skillsTracker.openAlbum(${album.id})">
+                <div class="demystify-card-head">
+                    <h3 class="demystify-card-title">${this.escapeHtml(album.title)}</h3>
+                    <button class="map-action-btn" onclick="event.stopPropagation(); skillsTracker.deleteAlbum(${album.id})" title="Supprimer">${icon('thoughts-card__delete')}</button>
+                </div>
+                <div class="demystify-card-footer">
+                    <span>${n} chanson${n > 1 ? 's' : ''}</span>
+                    <span class="map-stat">${withAudio}/${n} audio · ${withLyrics}/${n} paroles</span>
+                </div>
+            </div>`;
+        }).join('');
+    }
+
+    async createAlbum() {
+        const title = (window.prompt("Nom de l'album :") || '').trim();
+        if (!title) return;
+        try {
+            const { data, error } = await supabaseClient
+                .from('music_albums')
+                .insert([{ title, owner_id: this.user.id }])
+                .select()
+                .single();
+            if (error) throw error;
+            await this.loadAlbums();
+            this.openAlbum(data.id);
+        } catch (e) {
+            console.error('Error creating album:', e);
+            alert("Erreur lors de la création de l'album: " + e.message);
+        }
+    }
+
+    async renameAlbum() {
+        const album = this.currentAlbum;
+        if (!album) return;
+        const t = window.prompt("Nouveau nom de l'album :", album.title);
+        if (t === null || !t.trim()) return;
+        try {
+            const { error } = await supabaseClient
+                .from('music_albums')
+                .update({ title: t.trim(), updated_at: new Date().toISOString() })
+                .eq('id', album.id);
+            if (error) throw error;
+            album.title = t.trim();
+            document.getElementById('musicAlbumTitle').textContent = album.title;
+            this.loadAlbums();
+        } catch (e) {
+            alert('Erreur lors du renommage: ' + e.message);
+        }
+    }
+
+    async deleteAlbum(id) {
+        if (!confirm('Supprimer cet album, toutes ses chansons et leurs fichiers audio ? Cette action est irréversible.')) return;
+        try {
+            const { data: songs } = await supabaseClient
+                .from('music_songs').select('audio_path').eq('album_id', id);
+            const paths = (songs || []).map(s => s.audio_path).filter(Boolean);
+            if (paths.length) await supabaseClient.storage.from('music-media').remove(paths);
+            const { error } = await supabaseClient.from('music_albums').delete().eq('id', id);
+            if (error) throw error;
+            this.loadAlbums();
+        } catch (e) {
+            console.error('Error deleting album:', e);
+            alert('Erreur lors de la suppression: ' + e.message);
+        }
+    }
+
+    async openAlbum(id) {
+        const album = this.musicAlbums.find(a => a.id === id);
+        if (!album) return;
+        this.currentAlbum = album;
+        this.currentSongs = [];
+        this.songAudioUrls = {};
+        this.songBusy = {};
+        this.editingLyricsId = null;
+        document.getElementById('musicAlbumTitle').textContent = album.title;
+        document.getElementById('musicAlbumSub').textContent = 'Chargement…';
+        document.getElementById('musicSongsList').innerHTML = '';
+        this.musicAlbumModal.style.display = 'flex';
+        await this.loadSongs();
+    }
+
+    closeAlbum() {
+        this.musicAlbumModal.style.display = 'none';
+        document.getElementById('musicSongsList').innerHTML = ''; // stoppe la lecture audio
+        this.currentAlbum = null;
+        this.currentSongs = [];
+        this.loadAlbums();
+    }
+
+    async loadSongs() {
+        if (!this.currentAlbum) return;
+        try {
+            const { data, error } = await supabaseClient
+                .from('music_songs')
+                .select('*')
+                .eq('album_id', this.currentAlbum.id)
+                .order('position', { ascending: true })
+                .order('id', { ascending: true });
+            if (error) throw error;
+            this.currentSongs = data || [];
+            await this.refreshAudioUrls();
+            this.renderSongs();
+        } catch (e) {
+            console.error('Error loading songs:', e);
+            alert('Erreur lors du chargement des chansons: ' + e.message);
+        }
+    }
+
+    // Le bucket est privé : on génère des liens signés valables 6 h.
+    async refreshAudioUrls() {
+        const paths = this.currentSongs.map(s => s.audio_path).filter(Boolean);
+        this.songAudioUrls = {};
+        if (!paths.length) return;
+        const { data, error } = await supabaseClient.storage
+            .from('music-media')
+            .createSignedUrls(paths, 6 * 3600);
+        if (error) { console.warn('Signed URLs error:', error); return; }
+        (data || []).forEach(d => { if (d.signedUrl) this.songAudioUrls[d.path] = d.signedUrl; });
+    }
+
+    renderSongs() {
+        const el = document.getElementById('musicSongsList');
+        if (!el) return;
+        const n = this.currentSongs.length;
+        document.getElementById('musicAlbumSub').textContent = `${n} chanson${n > 1 ? 's' : ''}`;
+        if (!n) {
+            el.innerHTML = `<div class="empty-maps-message">
+                <h3>Aucune chanson</h3>
+                <p>Cliquez sur « Ajouter une chanson » pour commencer.</p>
+            </div>`;
+            return;
+        }
+        el.innerHTML = this.currentSongs.map((s, i) => this.songHtml(s, i, n)).join('');
+    }
+
+    songHtml(song, index, total) {
+        const id = song.id;
+        const busy = this.songBusy && this.songBusy[id];
+        const url = song.audio_path ? this.songAudioUrls[song.audio_path] : null;
+
+        const audioHtml = song.audio_path
+            ? `<div class="music-row">
+                    ${url ? `<audio controls preload="none" src="${url}"></audio>` : `<span class="music-muted">Audio indisponible</span>`}
+                    <div class="music-file">
+                        <span class="music-filename" title="${this.escapeHtml(song.audio_name || '')}">🎵 ${this.escapeHtml(song.audio_name || 'audio')}</span>
+                        <label class="dm-btn ghost">Remplacer<input type="file" accept="audio/*" hidden onchange="skillsTracker.uploadSongAudio(${id}, this)"></label>
+                    </div>
+               </div>`
+            : `<div class="music-row music-missing">
+                    <label class="dm-btn">＋ Ajouter l'audio<input type="file" accept="audio/*" hidden onchange="skillsTracker.uploadSongAudio(${id}, this)"></label>
+               </div>`;
+
+        let lyricsHtml;
+        if (this.editingLyricsId === id) {
+            lyricsHtml = `<div class="music-lyrics-edit">
+                <textarea id="lyricsEdit-${id}" rows="12" placeholder="Paroles…">${this.escapeHtml(song.lyrics || '')}</textarea>
+                <div class="music-actions">
+                    <button class="dm-btn" onclick="skillsTracker.saveLyricsEdit(${id})">Enregistrer</button>
+                    <button class="dm-btn ghost" onclick="skillsTracker.editLyrics(null)">Annuler</button>
+                </div>
+            </div>`;
+        } else if (song.lyrics_name) {
+            lyricsHtml = `<details class="music-lyrics">
+                <summary>📄 Paroles <span class="music-muted">(${this.escapeHtml(song.lyrics_name)})</span></summary>
+                <pre>${this.escapeHtml(song.lyrics || '')}</pre>
+                <div class="music-actions">
+                    <button class="dm-btn ghost" onclick="skillsTracker.editLyrics(${id})">✎ Modifier</button>
+                    <label class="dm-btn ghost">Remplacer (.txt)<input type="file" accept=".txt,text/plain" hidden onchange="skillsTracker.uploadSongLyrics(${id}, this)"></label>
+                    <button class="dm-btn ghost" onclick="skillsTracker.downloadLyrics(${id})">⬇ Télécharger</button>
+                </div>
+            </details>`;
+        } else {
+            lyricsHtml = `<div class="music-row music-missing">
+                <label class="dm-btn">＋ Ajouter les paroles (.txt)<input type="file" accept=".txt,text/plain" hidden onchange="skillsTracker.uploadSongLyrics(${id}, this)"></label>
+                <button class="dm-btn ghost" onclick="skillsTracker.editLyrics(${id})">✎ Écrire</button>
+            </div>`;
+        }
+
+        return `<div class="music-song">
+            <div class="music-song-head">
+                <span class="music-track">${index + 1}</span>
+                <h3 class="music-song-title">${this.escapeHtml(song.title)}</h3>
+                <div class="music-actions">
+                    <button class="dm-btn ghost" title="Monter" ${index === 0 ? 'disabled' : ''} onclick="skillsTracker.moveSong(${id}, -1)">↑</button>
+                    <button class="dm-btn ghost" title="Descendre" ${index === total - 1 ? 'disabled' : ''} onclick="skillsTracker.moveSong(${id}, 1)">↓</button>
+                    <button class="dm-btn ghost" title="Renommer" onclick="skillsTracker.renameSong(${id})">✎</button>
+                    <button class="dm-btn ghost danger" title="Supprimer" onclick="skillsTracker.deleteSong(${id})">🗑</button>
+                </div>
+            </div>
+            ${busy ? `<div class="music-busy">${this.escapeHtml(busy)}</div>` : ''}
+            ${audioHtml}
+            ${lyricsHtml}
+        </div>`;
+    }
+
+    findSong(id) {
+        return this.currentSongs.find(s => s.id === id);
+    }
+
+    async updateSong(id, fields) {
+        const { error } = await supabaseClient
+            .from('music_songs')
+            .update({ ...fields, updated_at: new Date().toISOString() })
+            .eq('id', id);
+        if (error) throw error;
+        Object.assign(this.findSong(id) || {}, fields);
+    }
+
+    async addSong() {
+        if (!this.currentAlbum) return;
+        const title = (window.prompt('Titre de la chanson :') || '').trim();
+        if (!title) return;
+        const position = this.currentSongs.length
+            ? Math.max(...this.currentSongs.map(s => s.position || 0)) + 1
+            : 0;
+        try {
+            const { data, error } = await supabaseClient
+                .from('music_songs')
+                .insert([{ album_id: this.currentAlbum.id, title, position, owner_id: this.user.id }])
+                .select()
+                .single();
+            if (error) throw error;
+            this.currentSongs.push(data);
+            this.renderSongs();
+        } catch (e) {
+            console.error('Error adding song:', e);
+            alert("Erreur lors de l'ajout de la chanson: " + e.message);
+        }
+    }
+
+    async renameSong(id) {
+        const song = this.findSong(id);
+        if (!song) return;
+        const t = window.prompt('Nouveau titre :', song.title);
+        if (t === null || !t.trim()) return;
+        try {
+            await this.updateSong(id, { title: t.trim() });
+            this.renderSongs();
+        } catch (e) {
+            alert('Erreur lors du renommage: ' + e.message);
+        }
+    }
+
+    async moveSong(id, dir) {
+        const i = this.currentSongs.findIndex(s => s.id === id);
+        const j = i + dir;
+        if (i < 0 || j < 0 || j >= this.currentSongs.length) return;
+        const list = this.currentSongs;
+        [list[i], list[j]] = [list[j], list[i]];
+        this.renderSongs();
+        try {
+            // Renumérote toute la liste pour garder un ordre propre
+            await Promise.all(list.map((s, k) => s.position === k
+                ? null
+                : supabaseClient.from('music_songs').update({ position: k }).eq('id', s.id)
+                    .then(({ error }) => { if (error) throw error; s.position = k; })));
+        } catch (e) {
+            alert("Erreur lors du changement d'ordre: " + e.message);
+            this.loadSongs();
+        }
+    }
+
+    async deleteSong(id) {
+        const song = this.findSong(id);
+        if (!song) return;
+        if (!confirm(`Supprimer « ${song.title} » et son fichier audio ? Cette action est irréversible.`)) return;
+        try {
+            const { error } = await supabaseClient.from('music_songs').delete().eq('id', id);
+            if (error) throw error;
+            if (song.audio_path) await supabaseClient.storage.from('music-media').remove([song.audio_path]);
+            this.currentSongs = this.currentSongs.filter(s => s.id !== id);
+            this.renderSongs();
+        } catch (e) {
+            console.error('Error deleting song:', e);
+            alert('Erreur lors de la suppression: ' + e.message);
+        }
+    }
+
+    async uploadSongAudio(id, input) {
+        const file = input.files && input.files[0];
+        input.value = '';
+        const song = this.findSong(id);
+        if (!file || !song) return;
+        const isAudio = (file.type || '').startsWith('audio/') || /\.(mp3|wav|m4a|aac|flac|ogg|aiff?)$/i.test(file.name);
+        if (!isAudio) {
+            alert('Choisissez un fichier audio (mp3, wav, m4a, flac…).');
+            return;
+        }
+        const ext = (file.name.split('.').pop() || 'audio').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const path = `${this.user.id}/album_${song.album_id}/song_${id}_${Date.now()}.${ext}`;
+        this.songBusy[id] = `Téléversement de « ${file.name} »…`;
+        this.renderSongs();
+        try {
+            const { error } = await supabaseClient.storage
+                .from('music-media')
+                .upload(path, file, { contentType: file.type || 'audio/mpeg', upsert: false });
+            if (error) throw error;
+            const oldPath = song.audio_path;
+            await this.updateSong(id, { audio_path: path, audio_name: file.name });
+            if (oldPath) supabaseClient.storage.from('music-media').remove([oldPath]);
+            await this.refreshAudioUrls();
+        } catch (e) {
+            console.error('Error uploading audio:', e);
+            const tooBig = /size|large|exceed/i.test(e.message || '');
+            alert("Erreur lors du téléversement de l'audio: " + e.message +
+                (tooBig ? '\n\nLe fichier est peut-être trop lourd pour votre plan Supabase (50 Mo par défaut). Essayez un MP3 ou M4A.' : ''));
+        } finally {
+            delete this.songBusy[id];
+            this.renderSongs();
+        }
+    }
+
+    async uploadSongLyrics(id, input) {
+        const file = input.files && input.files[0];
+        input.value = '';
+        if (!file || !this.findSong(id)) return;
+        if (file.size > 1024 * 1024) {
+            alert('Fichier de paroles trop lourd (1 Mo maximum).');
+            return;
+        }
+        try {
+            const text = await file.text();
+            await this.updateSong(id, { lyrics: text, lyrics_name: file.name });
+            this.renderSongs();
+        } catch (e) {
+            console.error('Error uploading lyrics:', e);
+            alert("Erreur lors de l'import des paroles: " + e.message);
+        }
+    }
+
+    editLyrics(id) {
+        this.editingLyricsId = id;
+        this.renderSongs();
+        if (id) {
+            const ta = document.getElementById('lyricsEdit-' + id);
+            if (ta) ta.focus();
+        }
+    }
+
+    async saveLyricsEdit(id) {
+        const song = this.findSong(id);
+        const ta = document.getElementById('lyricsEdit-' + id);
+        if (!song || !ta) return;
+        const text = ta.value;
+        const name = song.lyrics_name || `${song.title}.txt`;
+        try {
+            await this.updateSong(id, text.trim()
+                ? { lyrics: text, lyrics_name: name }
+                : { lyrics: null, lyrics_name: null });
+            this.editingLyricsId = null;
+            this.renderSongs();
+        } catch (e) {
+            alert('Erreur lors de la sauvegarde des paroles: ' + e.message);
+        }
+    }
+
+    downloadLyrics(id) {
+        const song = this.findSong(id);
+        if (!song || !song.lyrics) return;
+        const blob = new Blob([song.lyrics], { type: 'text/plain;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = song.lyrics_name || `${song.title}.txt`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     }
 
     escapeHtml(text) {
