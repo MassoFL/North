@@ -3594,6 +3594,8 @@ class SkillsTracker {
             if (bar && pct !== undefined) bar.style.width = Math.round(pct * 100) + '%';
         };
         overlay.style.display = 'flex';
+        const heading = document.getElementById('exportHeading');
+        if (heading) heading.textContent = 'Création de la vidéo';
         setStatus('Préparation des médias…', 0);
 
         const W = 720, H = 1280, FPS = 30;
@@ -3728,6 +3730,173 @@ class SkillsTracker {
 
     cancelStoryExport() {
         this._exportCancel = true;
+    }
+
+    // ===== IMPORT D'UN DOSSIER → STORY + VIDÉO =====
+    // Format attendu (voir le message d'aide ci-dessous) :
+    //   titre.txt (facultatif), 01.jpg + 01.txt, 02.png + 02.txt, …
+    // Chaque texte est lu par la voix ElevenLabs (/api/tts) pendant que son image est affichée.
+
+    importFormatHelp() {
+        return 'Format attendu dans le dossier :\n' +
+            '• titre.txt : le titre (facultatif)\n' +
+            '• 01.jpg + 01.txt, 02.jpg + 02.txt… : une image et le texte lu par la voix\n' +
+            '  (images .jpg, .png ou .webp ; un .txt sans image devient un écran texte)';
+    }
+
+    parseStoryFolder(files) {
+        let title = '';
+        let titleFile = null;
+        const scenes = {};
+        let folderName = '';
+        files.forEach(f => {
+            const name = f.name.trim();
+            if (!folderName && f.webkitRelativePath && f.webkitRelativePath.includes('/')) {
+                folderName = f.webkitRelativePath.split('/')[0];
+            }
+            if (/^(titre|title)\.txt$/i.test(name)) { titleFile = f; return; }
+            let m = name.match(/^(\d+)\.(jpe?g|png|webp)$/i);
+            if (m) { const n = parseInt(m[1], 10); (scenes[n] = scenes[n] || {}).image = f; return; }
+            m = name.match(/^(\d+)\.txt$/i);
+            if (m) { const n = parseInt(m[1], 10); (scenes[n] = scenes[n] || {}).text = f; }
+        });
+        const list = Object.keys(scenes).map(Number).sort((a, b) => a - b)
+            .map(n => ({ num: n, ...scenes[n] }));
+        return { titleFile, folderName, scenes: list, title };
+    }
+
+    async generateSpeech(text, token) {
+        const r = await fetch('/api/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ text })
+        });
+        if (!r.ok) {
+            let msg = `HTTP ${r.status}`;
+            try { const j = await r.json(); if (j.error) msg = j.error; } catch (e) {}
+            throw new Error(msg);
+        }
+        const blob = await r.blob();
+        if (!blob.size) throw new Error('Audio vide reçu.');
+        return blob;
+    }
+
+    async importStoryFolder(input) {
+        const files = Array.from(input.files || []);
+        input.value = '';
+        if (!files.length) return;
+        if (!this.user) { alert('Vous devez être connecté.'); return; }
+        if (this._exporting || this._importing) return;
+
+        const parsed = this.parseStoryFolder(files);
+        if (!parsed.scenes.length) {
+            alert('Aucune scène trouvée.\n\n' + this.importFormatHelp());
+            return;
+        }
+
+        // Lit les textes tout de suite pour pouvoir les vérifier avant de dépenser des crédits
+        let title = parsed.folderName || 'Story';
+        try {
+            if (parsed.titleFile) title = (await parsed.titleFile.text()).trim().split('\n')[0] || title;
+            for (const s of parsed.scenes) {
+                s.textContent = s.text ? (await s.text.text()).trim() : '';
+            }
+        } catch (e) {
+            alert('Impossible de lire les fichiers texte: ' + e.message);
+            return;
+        }
+        const tooLong = parsed.scenes.find(s => s.textContent.length > 2500);
+        if (tooLong) {
+            alert(`Le texte ${String(tooLong.num).padStart(2, '0')}.txt est trop long (${tooLong.textContent.length} caractères, maximum 2500).`);
+            return;
+        }
+        const usable = parsed.scenes.filter(s => s.image || s.textContent);
+        if (!usable.length) {
+            alert('Les fichiers texte sont vides et il n\'y a pas d\'image.\n\n' + this.importFormatHelp());
+            return;
+        }
+        const voices = usable.filter(s => s.textContent).length;
+        const chars = usable.reduce((n, s) => n + s.textContent.length, 0);
+        const noText = usable.filter(s => s.image && !s.textContent).map(s => String(s.num).padStart(2, '0'));
+        let summary = `Story « ${title} »\n${usable.length} scène(s), ${voices} voix à générer (${chars} caractères ElevenLabs).`;
+        if (noText.length) summary += `\n\nSans texte (image affichée sans voix) : ${noText.join(', ')}`;
+        if (!confirm(summary + '\n\nCréer la Story et la vidéo ?')) return;
+
+        const { data: sess } = await supabaseClient.auth.getSession();
+        const token = sess && sess.session && sess.session.access_token;
+        if (!token) { alert('Session expirée, reconnectez-vous.'); return; }
+
+        this._importing = true;
+        this._exportCancel = false;
+        const overlay = document.getElementById('exportOverlay');
+        const status = document.getElementById('exportStatus');
+        const bar = document.getElementById('exportBar');
+        const heading = document.getElementById('exportHeading');
+        if (heading) heading.textContent = 'Import de la Story';
+        const setStatus = (msg, pct) => {
+            if (status) status.textContent = msg;
+            if (bar) bar.style.width = Math.round(pct * 100) + '%';
+        };
+        overlay.style.display = 'flex';
+
+        const uploaded = [];
+        let saved = null;
+        try {
+            const blocks = [];
+            for (let i = 0; i < usable.length; i++) {
+                if (this._exportCancel) throw new Error('cancelled');
+                const s = usable[i];
+                const label = String(s.num).padStart(2, '0');
+
+                let audio = null;
+                if (s.textContent) {
+                    setStatus(`Voix de la scène ${label} (${i + 1} / ${usable.length})…`, i / usable.length);
+                    const blob = await this.generateSpeech(s.textContent, token)
+                        .catch(e => { throw new Error(`voix de la scène ${label} : ${e.message}`); });
+                    if (this._exportCancel) throw new Error('cancelled');
+                    audio = await this.uploadMedia(new File([blob], `voix-${label}.mp3`, { type: 'audio/mpeg' }));
+                    uploaded.push(audio.path);
+                }
+
+                if (s.image) {
+                    setStatus(`Envoi de l'image ${label} (${i + 1} / ${usable.length})…`, (i + 0.5) / usable.length);
+                    const media = await this.uploadMedia(s.image);
+                    uploaded.push(media.path);
+                    blocks.push({ id: this.genBlockId(), type: 'carousel', data: { images: [{ url: media.url, path: media.path, audio }] } });
+                } else {
+                    blocks.push({ id: this.genBlockId(), type: 'text', data: { text: s.textContent, audio } });
+                }
+            }
+
+            if (this._exportCancel) throw new Error('cancelled');
+            setStatus('Enregistrement de la Story…', 1);
+            const { data, error } = await supabaseClient
+                .from('shared_maps')
+                .insert([{ title, description: '', is_public: false, blocks, owner_id: this.user.id }])
+                .select()
+                .single();
+            if (error) throw error;
+            saved = data;
+        } catch (e) {
+            // Nettoie les fichiers déjà envoyés si la Story n'a pas été créée
+            if (uploaded.length) {
+                supabaseClient.storage.from('thought-media').remove(uploaded).catch(() => {});
+            }
+            if (e.message !== 'cancelled') {
+                console.error('Story import error:', e);
+                alert('Erreur lors de l\'import : ' + e.message);
+            }
+        } finally {
+            overlay.style.display = 'none';
+            this._importing = false;
+            this._exportCancel = false;
+        }
+
+        if (!saved) return;
+        this.switchMainSpace('public');
+        this.switchMapsTab('my-maps');
+        // La Story est créée (privée) : on enchaîne sur la vidéo
+        await this.exportStoryVideo(saved);
     }
 
     // ===== ASSISTANT IA (CHAT) =====

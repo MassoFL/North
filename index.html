@@ -359,7 +359,7 @@
     <!-- Export vidéo : progression -->
     <div id="exportOverlay" class="modal export-overlay" style="display: none;">
         <div class="export-box">
-            <h3>Création de la vidéo</h3>
+            <h3 id="exportHeading">Création de la vidéo</h3>
             <p id="exportStatus" class="export-status">Préparation…</p>
             <div class="export-track"><div id="exportBar" class="export-bar"></div></div>
             <p class="export-hint">L'enregistrement dure aussi longtemps que la Story. Gardez cet onglet ouvert et au premier plan.</p>
@@ -466,6 +466,14 @@
 
             <div id="myMapsTab" class="maps-tab-content" style="display: none;">
                 <button class="create-map-btn" onclick="skillsTracker.openCreateMapModal()">+</button>
+                <div class="import-story">
+                    <label class="import-story-btn">📁 Importer un dossier → vidéo
+                        <input type="file" webkitdirectory directory multiple hidden onchange="skillsTracker.importStoryFolder(this)">
+                    </label>
+                    <label class="import-story-alt">ou choisir les fichiers
+                        <input type="file" multiple accept="image/*,.txt,text/plain" hidden onchange="skillsTracker.importStoryFolder(this)">
+                    </label>
+                </div>
                 <div class="maps-grid" id="myMapsGrid">
                     <!-- User's maps will be populated here -->
                 </div>
