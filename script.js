@@ -3329,7 +3329,6 @@ class SkillsTracker {
     // Construit la liste ordonnée de scènes à partir des blocs
     buildPlayerScenes(thought) {
         const scenes = [];
-        if (thought.title) scenes.push({ kind: 'title', text: thought.title });
         (thought.blocks || []).forEach(b => {
             if (b.type === 'text' && (b.data.text || '').trim()) {
                 scenes.push({ kind: 'text', text: b.data.text, audio: b.data.audio ? b.data.audio.url : null });
