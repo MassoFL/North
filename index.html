@@ -356,6 +356,17 @@
         </div>
     </div>
 
+    <!-- Export vidéo : progression -->
+    <div id="exportOverlay" class="modal export-overlay" style="display: none;">
+        <div class="export-box">
+            <h3>Création de la vidéo</h3>
+            <p id="exportStatus" class="export-status">Préparation…</p>
+            <div class="export-track"><div id="exportBar" class="export-bar"></div></div>
+            <p class="export-hint">L'enregistrement dure aussi longtemps que la Story. Gardez cet onglet ouvert et au premier plan.</p>
+            <button class="dm-btn ghost" onclick="skillsTracker.cancelStoryExport()">Annuler</button>
+        </div>
+    </div>
+
     <!-- Whiteboard Modal -->
     <div id="whiteboardModal" class="modal whiteboard-modal" style="display: none;">
         <div class="whiteboard-container">

@@ -3244,6 +3244,12 @@ class SkillsTracker {
         watchBtn.onclick = () => this.openStoryPlayer(thought);
         actions.appendChild(watchBtn);
 
+        const downloadBtn = document.createElement('button');
+        downloadBtn.className = 'save-whiteboard-btn';
+        downloadBtn.innerHTML = '⬇ Télécharger la vidéo';
+        downloadBtn.onclick = () => this.exportStoryVideo(thought);
+        actions.appendChild(downloadBtn);
+
         if (thought.is_public) {
             const shareBtn = document.createElement('button');
             shareBtn.className = 'save-whiteboard-btn share-thought-btn';
@@ -3464,6 +3470,265 @@ class SkillsTracker {
         } else if (scene.kind === 'video') {
             stage.innerHTML = `<video class="player-video" src="${scene.url}" playsinline></video>`;
         }
+    }
+
+    // ===== EXPORT DE LA VIDÉO (téléchargement) =====
+    // Rejoue les scènes dans un <canvas> 9:16 et enregistre image + son avec
+    // MediaRecorder. L'enregistrement se fait en temps réel : il dure aussi
+    // longtemps que la Story.
+
+    pickRecorderMime() {
+        const candidates = [
+            'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+            'video/mp4',
+            'video/webm;codecs=vp9,opus',
+            'video/webm;codecs=vp8,opus',
+            'video/webm'
+        ];
+        return candidates.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+    }
+
+    loadExportImage(url) {
+        return new Promise(resolve => {
+            const img = new Image();
+            if (!url.startsWith('data:')) img.crossOrigin = 'anonymous';
+            const done = ok => { clearTimeout(t); resolve(ok ? img : null); };
+            const t = setTimeout(() => done(false), 20000);
+            img.onload = () => done(true);
+            img.onerror = () => done(false);
+            img.src = url;
+        });
+    }
+
+    // Prépare un <audio>/<video> branché sur la piste son de l'enregistrement
+    loadExportMedia(tag, url, audioCtx, audioDest) {
+        return new Promise(resolve => {
+            const el = document.createElement(tag);
+            el.crossOrigin = 'anonymous';
+            el.preload = 'auto';
+            el.playsInline = true;
+            const done = ok => {
+                clearTimeout(t);
+                el.oncanplay = el.onerror = null;
+                resolve(ok ? el : null);
+            };
+            const t = setTimeout(() => done(false), 30000);
+            el.oncanplay = () => done(true);
+            el.onerror = () => done(false);
+            el.src = url;
+            try {
+                audioCtx.createMediaElementSource(el).connect(audioDest);
+            } catch (e) {
+                console.warn('Audio routing failed:', e);
+            }
+            el.load();
+        });
+    }
+
+    wrapCanvasText(ctx, text, maxWidth) {
+        const lines = [];
+        String(text).split('\n').forEach(par => {
+            const words = par.split(/\s+/).filter(Boolean);
+            if (!words.length) { lines.push(''); return; }
+            let line = '';
+            words.forEach(w => {
+                const test = line ? line + ' ' + w : w;
+                if (ctx.measureText(test).width > maxWidth && line) {
+                    lines.push(line);
+                    line = w;
+                } else {
+                    line = test;
+                }
+            });
+            lines.push(line);
+        });
+        return lines;
+    }
+
+    drawExportText(ctx, W, H, text, isTitle) {
+        const maxWidth = W * 0.84;
+        let size = isTitle ? 72 : 50;
+        const weight = isTitle ? 700 : 500;
+        const lh = isTitle ? 1.2 : 1.5;
+        const font = s => `${weight} ${s}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+        let lines;
+        // Réduit la police jusqu'à ce que le texte tienne dans le cadre
+        for (;;) {
+            ctx.font = font(size);
+            lines = this.wrapCanvasText(ctx, text, maxWidth);
+            if (lines.length * size * lh <= H * 0.86 || size <= 20) break;
+            size -= 2;
+        }
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const total = lines.length * size * lh;
+        let y = (H - total) / 2 + (size * lh) / 2;
+        lines.forEach(l => { ctx.fillText(l, W / 2, y); y += size * lh; });
+    }
+
+    drawExportContain(ctx, W, H, media, mw, mh) {
+        if (!mw || !mh) return;
+        const s = Math.min(W / mw, H / mh);
+        const w = mw * s, h = mh * s;
+        ctx.drawImage(media, (W - w) / 2, (H - h) / 2, w, h);
+    }
+
+    async exportStoryVideo(thought) {
+        if (this._exporting) return;
+        const scenes = this.buildPlayerScenes(thought);
+        if (!scenes.length) { alert('Cette story n\'a pas de contenu à exporter.'); return; }
+        const mime = this.pickRecorderMime();
+        const canvas = document.createElement('canvas');
+        if (!mime || !canvas.captureStream) {
+            alert('Votre navigateur ne permet pas d\'exporter la vidéo. Essayez avec Chrome, Edge ou Safari récent.');
+            return;
+        }
+
+        this._exporting = true;
+        this._exportCancel = false;
+        const overlay = document.getElementById('exportOverlay');
+        const status = document.getElementById('exportStatus');
+        const bar = document.getElementById('exportBar');
+        const setStatus = (msg, pct) => {
+            if (status) status.textContent = msg;
+            if (bar && pct !== undefined) bar.style.width = Math.round(pct * 100) + '%';
+        };
+        overlay.style.display = 'flex';
+        setStatus('Préparation des médias…', 0);
+
+        const W = 720, H = 1280, FPS = 30;
+        canvas.width = W;
+        canvas.height = H;
+        const ctx = canvas.getContext('2d');
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const audioCtx = new AC();
+        const audioDest = audioCtx.createMediaStreamDestination();
+        let drawTimer = null;
+        let recorder = null;
+
+        try {
+            await audioCtx.resume();
+
+            // Précharge toutes les images pour éviter des images noires
+            const images = {};
+            await Promise.all(scenes.filter(s => s.kind === 'image').map(async s => {
+                images[s.url] = await this.loadExportImage(s.url);
+            }));
+            if (this._exportCancel) throw new Error('cancelled');
+
+            // Boucle de dessin : la scène courante + un fondu d'entrée de 0,5 s
+            let current = null;
+            let sceneStart = 0;
+            const draw = () => {
+                ctx.globalAlpha = 1;
+                ctx.fillStyle = '#000';
+                ctx.fillRect(0, 0, W, H);
+                if (!current) return;
+                ctx.globalAlpha = Math.min(1, (performance.now() - sceneStart) / 500);
+                if (current.kind === 'title' || current.kind === 'text') {
+                    this.drawExportText(ctx, W, H, current.text, current.kind === 'title');
+                } else if (current.kind === 'image' && current.img) {
+                    this.drawExportContain(ctx, W, H, current.img, current.img.naturalWidth, current.img.naturalHeight);
+                } else if (current.kind === 'video' && current.el) {
+                    this.drawExportContain(ctx, W, H, current.el, current.el.videoWidth, current.el.videoHeight);
+                }
+            };
+            draw();
+            drawTimer = setInterval(draw, 1000 / FPS);
+
+            const stream = canvas.captureStream(FPS);
+            audioDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+            const chunks = [];
+            recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5000000 });
+            recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+            const stopped = new Promise(r => { recorder.onstop = r; });
+            recorder.start(1000);
+
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            // Attend la fin d'un média (ou une durée max), en surveillant l'annulation
+            const playUntilEnd = (el, fallbackMs) => new Promise(resolve => {
+                let finished = false;
+                const finish = () => {
+                    if (finished) return;
+                    finished = true;
+                    clearInterval(poll);
+                    clearTimeout(guard);
+                    try { el.pause(); } catch (e) {}
+                    resolve();
+                };
+                const poll = setInterval(() => { if (this._exportCancel) finish(); }, 200);
+                const limit = isFinite(el.duration) && el.duration > 0 ? el.duration * 1000 + 2000 : 10 * 60 * 1000;
+                const guard = setTimeout(finish, limit);
+                el.onended = finish;
+                el.onerror = () => { wait(fallbackMs).then(finish); };
+                const p = el.play();
+                if (p && p.catch) p.catch(() => { wait(fallbackMs).then(finish); });
+            });
+            const waitCancellable = async ms => {
+                const end = Date.now() + ms;
+                while (Date.now() < end && !this._exportCancel) await wait(Math.min(200, end - Date.now()));
+            };
+
+            for (let i = 0; i < scenes.length && !this._exportCancel; i++) {
+                const s = scenes[i];
+                setStatus(`Enregistrement de la scène ${i + 1} / ${scenes.length}…`, i / scenes.length);
+                const defaultMs = s.kind === 'title' ? 3000 : (s.kind === 'text' ? 5000 : 3800);
+
+                if (s.kind === 'video') {
+                    const el = await this.loadExportMedia('video', s.url, audioCtx, audioDest);
+                    if (!el) continue; // vidéo illisible : on la saute
+                    current = { kind: 'video', el };
+                    sceneStart = performance.now();
+                    await playUntilEnd(el, 1000);
+                } else {
+                    current = { ...s, img: s.kind === 'image' ? images[s.url] : null };
+                    if (s.kind === 'image' && !current.img) continue; // image introuvable
+                    const audioEl = s.audio ? await this.loadExportMedia('audio', s.audio, audioCtx, audioDest) : null;
+                    sceneStart = performance.now();
+                    if (audioEl) await playUntilEnd(audioEl, defaultMs);
+                    else await waitCancellable(defaultMs);
+                }
+            }
+
+            if (this._exportCancel) throw new Error('cancelled');
+            setStatus('Finalisation du fichier…', 1);
+            await wait(300);
+            recorder.stop();
+            await stopped;
+
+            const type = mime.split(';')[0];
+            const ext = type === 'video/mp4' ? 'mp4' : 'webm';
+            const blob = new Blob(chunks, { type });
+            const name = (thought.title || 'story')
+                .normalize('NFD').replace(/[̀-ͯ]/g, '')
+                .replace(/[^a-zA-Z0-9-_ ]/g, '').trim().replace(/\s+/g, '-') || 'story';
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `${name}.${ext}`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        } catch (e) {
+            if (e.message !== 'cancelled') {
+                console.error('Video export error:', e);
+                alert('Erreur lors de l\'export de la vidéo: ' + e.message);
+            }
+            if (recorder && recorder.state !== 'inactive') {
+                try { recorder.stop(); } catch (err) {}
+            }
+        } finally {
+            clearInterval(drawTimer);
+            try { audioCtx.close(); } catch (e) {}
+            overlay.style.display = 'none';
+            this._exporting = false;
+            this._exportCancel = false;
+        }
+    }
+
+    cancelStoryExport() {
+        this._exportCancel = true;
     }
 
     // ===== ASSISTANT IA (CHAT) =====
